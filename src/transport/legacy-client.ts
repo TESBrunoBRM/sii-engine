@@ -1,6 +1,5 @@
 import axios from "axios";
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const FormDataLib = require("form-data") as typeof import("form-data");
+import { randomBytes } from "crypto";
 import { XMLParser } from "fast-xml-parser";
 import type { SendResult, StatusQueryResult, DteStatusQueryResult } from "../types/transport.types.js";
 import { SiiEnvironment } from "../types/transport.types.js";
@@ -14,18 +13,19 @@ const UPLOAD_ENDPOINTS: Record<SiiEnvironment, string> = {
 };
 
 const STATUS_ENDPOINTS: Record<SiiEnvironment, string> = {
-  [SiiEnvironment.Certificacion]: "https://maullin.sii.cl/cgi_dte/UPL/EDTEDeck.php",
-  [SiiEnvironment.Produccion]: "https://palena.sii.cl/cgi_dte/UPL/EDTEDeck.php",
+  [SiiEnvironment.Certificacion]: "https://maullin.sii.cl/DTEWS/QueryEstUp.jws",
+  [SiiEnvironment.Produccion]: "https://palena.sii.cl/DTEWS/QueryEstUp.jws",
 };
 
 const DTE_STATUS_ENDPOINTS: Record<SiiEnvironment, string> = {
-  [SiiEnvironment.Certificacion]: "https://ws1.sii.cl/BSDTE/dtews/QueryEstDte.jws",
-  [SiiEnvironment.Produccion]: "https://ws1.sii.cl/BSDTE/dtews/QueryEstDte.jws",
+  [SiiEnvironment.Certificacion]: "https://maullin.sii.cl/DTEWS/QueryEstDte.jws",
+  [SiiEnvironment.Produccion]: "https://palena.sii.cl/DTEWS/QueryEstDte.jws",
 };
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: "@_",
+  parseTagValue: false,
   trimValues: true,
 });
 
@@ -43,23 +43,28 @@ export async function sendDte(
   options: LegacySendOptions
 ): Promise<SendResult> {
   const url = UPLOAD_ENDPOINTS[options.environment];
-  const form = new FormDataLib();
-  form.append("rutSender", options.rutSender);
-  form.append("dvSender", options.dvSender);
-  form.append("rutCompany", options.rutCompany);
-  form.append("dvCompany", options.dvCompany);
-  form.append("archivo", Buffer.from(envioDteXml, "utf-8"), {
-    filename: "EnvioDTE.xml",
-    contentType: "text/xml",
-  });
+  const multipart = buildLegacyUploadMultipart(envioDteXml, options);
 
   let responseData: string;
   try {
-    const res = await axios.post(url, form, {
-      headers: {
-        ...form.getHeaders(),
-        Cookie: `TOKEN=${options.token}`,
-      },
+    const headers: Record<string, string | number> = {
+      Accept:
+        "image/gif, image/x-xbitmap, image/jpeg, image/pjpeg, application/vnd.ms-powerpoint, application/ms-excel, application/msword, */*",
+      "Accept-Language": "es-cl",
+      "Cache-Control": "no-cache",
+      Connection: "Keep-Alive",
+      "Content-Length": multipart.body.length,
+      "Content-Type": `multipart/form-data; boundary=${multipart.boundary}`,
+      Cookie: `TOKEN=${options.token}`,
+      Referer: "http://www.empresa.cl",
+      "User-Agent":
+        "Mozilla/4.0 (compatible; PROG 1.0; Windows NT 5.0; YComp 5.0.2.4)",
+    };
+
+    const res = await axios.post(url, multipart.body, {
+      headers,
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
       timeout: 60000,
     });
     responseData = res.data as string;
@@ -72,6 +77,45 @@ export async function sendDte(
   return parseSendResponse(responseData);
 }
 
+function buildLegacyUploadMultipart(
+  envioDteXml: string,
+  options: LegacySendOptions
+): { boundary: string; body: Buffer } {
+  const boundary = `---------------------------${randomBytes(12).toString("hex")}`;
+  const textPart = (name: string, value: string): Buffer =>
+    Buffer.from(
+      `--${boundary}\r\n` +
+        `Content-Disposition: form-data; name="${name}"\r\n` +
+        "Content-Type: text/plain; charset=US-ASCII\r\n" +
+        "Content-Transfer-Encoding: 8Bit\r\n" +
+        "\r\n" +
+        `${value}\r\n`,
+      "ascii"
+    );
+  const fileHeader = Buffer.from(
+    `--${boundary}\r\n` +
+      'Content-Disposition: form-data; name="archivo"; filename="EnvioDTE.xml"\r\n' +
+      "Content-Type: application/octet-stream\r\n" +
+      "Content-Transfer-Encoding: binary\r\n" +
+      "\r\n",
+    "ascii"
+  );
+  const fileFooter = Buffer.from(`\r\n--${boundary}--\r\n`, "ascii");
+
+  return {
+    boundary,
+    body: Buffer.concat([
+      textPart("rutSender", options.rutSender),
+      textPart("dvSender", options.dvSender),
+      textPart("rutCompany", options.rutCompany),
+      textPart("dvCompany", options.dvCompany),
+      fileHeader,
+      Buffer.from(envioDteXml, "latin1"),
+      fileFooter,
+    ]),
+  };
+}
+
 function parseSendResponse(rawResponse: string): SendResult {
   let parsed: Record<string, unknown>;
   try {
@@ -80,6 +124,30 @@ function parseSendResponse(rawResponse: string): SendResult {
     throw new SiiSendError("SEND_FAILED", "No se pudo parsear la respuesta del SII al enviar", {
       rawResponse,
     });
+  }
+
+  const recepcion = parsed?.["RECEPCIONDTE"] as
+    | Record<string, unknown>
+    | undefined;
+  if (recepcion) {
+    const estado = String(recepcion["STATUS"] ?? "");
+    const trackId = String(
+      recepcion["TRACKID"] ?? recepcion["TRACK_ID"] ?? ""
+    );
+
+    if (estado !== "0" || !trackId) {
+      throw new SiiSendError(
+        "SEND_FAILED",
+        `El SII rechazo el upload DTE con STATUS ${estado || "desconocido"}`,
+        { rawResponse }
+      );
+    }
+
+    return {
+      trackId,
+      status: "SOK",
+      rawResponse,
+    };
   }
 
   const respuesta = parsed?.["RESPUESTA"] as Record<string, unknown> | undefined;
@@ -125,17 +193,19 @@ export async function querySendStatus(
   options: StatusQueryOptions
 ): Promise<StatusQueryResult> {
   const url = STATUS_ENDPOINTS[options.environment];
+  const soapBody = buildSoapEnvelope("getEstUp", {
+    RutCompania: options.rutEmpresa,
+    DvCompania: options.dvEmpresa,
+    TrackId: options.trackId,
+    Token: options.token,
+  });
 
   let responseData: string;
   try {
-    const res = await axios.get(url, {
-      params: {
-        rutEmpresa: options.rutEmpresa,
-        dvEmpresa: options.dvEmpresa,
-        TrackId: options.trackId,
-      },
+    const res = await axios.post(url, soapBody, {
       headers: {
-        Cookie: `TOKEN=${options.token}`,
+        "Content-Type": "text/xml; charset=utf-8",
+        SOAPAction: "",
       },
       timeout: 30000,
     });
@@ -150,30 +220,46 @@ export async function querySendStatus(
 }
 
 function parseStatusResponse(trackId: string, rawResponse: string): StatusQueryResult {
+  const payload = extractSoapReturn(rawResponse, "getEstUpReturn");
   let parsed: Record<string, unknown>;
   try {
-    parsed = xmlParser.parse(rawResponse) as Record<string, unknown>;
+    parsed = xmlParser.parse(payload) as Record<string, unknown>;
   } catch {
     throw new SiiError("QUERY_FAILED", "No se pudo parsear la respuesta de estado del SII", {
       rawResponse,
     });
   }
 
-  const respuesta = parsed?.["RESULTADO_ENVIO"] as Record<string, unknown> | undefined;
-  const caratula = respuesta?.["RESP_HDR"] as Record<string, unknown> | undefined;
-  const estadisticas = respuesta?.["RESP_BODY"] as Record<string, unknown> | undefined;
+  const respuesta =
+    findRecordByLocalName(parsed, "RESPUESTA") ??
+    findRecordByLocalName(parsed, "RESULTADO_ENVIO");
+  const caratula = respuesta
+    ? findRecordByLocalName(respuesta, "RESP_HDR")
+    : undefined;
+  const estadisticas = respuesta
+    ? findRecordByLocalName(respuesta, "RESP_BODY")
+    : undefined;
 
-  const estado = String(caratula?.["ESTADO"] ?? "");
+  if (!caratula) {
+    throw new SiiError("QUERY_FAILED", "Respuesta de estado del SII sin RESP_HDR", {
+      rawResponse,
+    });
+  }
+
+  const estado = readXmlString(caratula, "ESTADO");
+  const responseTrackId = readXmlString(caratula, "TRACKID") || trackId;
 
   return {
-    trackId,
+    trackId: responseTrackId,
     status: parseSendStatus(estado),
-    detail: String(caratula?.["DETAIL"] ?? ""),
+    detail:
+      readXmlString(caratula, "GLOSA") ||
+      readXmlString(caratula, "DETAIL"),
     estadisticas: estadisticas
       ? {
-          aceptados: Number(estadisticas["ACEPTADOS"] ?? 0),
-          rechazados: Number(estadisticas["RECHAZADOS"] ?? 0),
-          reparos: Number(estadisticas["REPAROS"] ?? 0),
+          aceptados: Number(readXmlString(estadisticas, "ACEPTADOS") || 0),
+          rechazados: Number(readXmlString(estadisticas, "RECHAZADOS") || 0),
+          reparos: Number(readXmlString(estadisticas, "REPAROS") || 0),
         }
       : undefined,
     rawResponse,
@@ -181,6 +267,8 @@ function parseStatusResponse(trackId: string, rawResponse: string): StatusQueryR
 }
 
 export interface DteStatusQueryOptions {
+  rutConsultante?: string;
+  dvConsultante?: string;
   rutEmisor: string;
   dvEmisor: string;
   tipoDTE: number;
@@ -197,24 +285,19 @@ export async function queryDteStatus(
   options: DteStatusQueryOptions
 ): Promise<DteStatusQueryResult> {
   const url = DTE_STATUS_ENDPOINTS[options.environment];
-
-  const soapBody = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
-  <soapenv:Header/>
-  <soapenv:Body>
-    <QueryEstDte>
-      <RutEmisor>${options.rutEmisor}</RutEmisor>
-      <DvEmisor>${options.dvEmisor}</DvEmisor>
-      <TipoDte>${options.tipoDTE}</TipoDte>
-      <Folio>${options.folio}</Folio>
-      <FchEmis>${options.fechaEmision}</FchEmis>
-      <RutReceptor>${options.rutReceptor}</RutReceptor>
-      <DvReceptor>${options.dvReceptor}</DvReceptor>
-      <MntTotal>${options.montoTotal}</MntTotal>
-      <token>${options.token}</token>
-    </QueryEstDte>
-  </soapenv:Body>
-</soapenv:Envelope>`;
+  const soapBody = buildSoapEnvelope("getEstDte", {
+    RutConsultante: options.rutConsultante ?? options.rutEmisor,
+    DvConsultante: options.dvConsultante ?? options.dvEmisor,
+    RutCompania: options.rutEmisor,
+    DvCompania: options.dvEmisor,
+    RutReceptor: options.rutReceptor,
+    DvReceptor: options.dvReceptor,
+    TipoDte: options.tipoDTE,
+    FolioDte: options.folio,
+    FechaEmisionDte: toSiiQueryDate(options.fechaEmision),
+    MontoDte: options.montoTotal,
+    Token: options.token,
+  });
 
   let responseData: string;
   try {
@@ -222,7 +305,6 @@ export async function queryDteStatus(
       headers: {
         "Content-Type": "text/xml; charset=utf-8",
         SOAPAction: "",
-        Cookie: `TOKEN=${options.token}`,
       },
       timeout: 30000,
     });
@@ -242,23 +324,31 @@ function parseDteStatusResponse(
   rutEmisor: string,
   rawResponse: string
 ): DteStatusQueryResult {
+  const payload = extractSoapReturn(rawResponse, "getEstDteReturn");
   let parsed: Record<string, unknown>;
   try {
-    parsed = xmlParser.parse(rawResponse) as Record<string, unknown>;
+    parsed = xmlParser.parse(payload) as Record<string, unknown>;
   } catch {
     throw new SiiError("QUERY_FAILED", "No se pudo parsear la respuesta de estado del DTE", {
       rawResponse,
     });
   }
 
-  const p = parsed as Record<string, Record<string, Record<string, Record<string, unknown>>>>;
-  const body =
-    p?.["soapenv:Envelope"]?.["soapenv:Body"]?.["QueryEstDteResponse"]?.["QueryEstDteReturn"] ??
-    p?.["Envelope"]?.["Body"]?.["QueryEstDteResponse"]?.["QueryEstDteReturn"];
+  const respuesta = findRecordByLocalName(parsed, "RESPUESTA");
+  const header = respuesta
+    ? findRecordByLocalName(respuesta, "RESP_HDR")
+    : undefined;
+  if (!header) {
+    throw new SiiError("QUERY_FAILED", "Respuesta de estado DTE sin RESP_HDR", {
+      rawResponse,
+    });
+  }
 
-  const bodyRecord = body as Record<string, unknown> | undefined;
-  const estadoRaw = String(bodyRecord?.["estado"] ?? bodyRecord?.["ESTADO"] ?? "UNKNOWN");
-  const glosa = String(bodyRecord?.["glosa"] ?? bodyRecord?.["GLOSA"] ?? "");
+  const estadoRaw = readXmlString(header, "ESTADO") || "UNKNOWN";
+  const glosa =
+    readXmlString(header, "GLOSA_ESTADO") ||
+    readXmlString(header, "GLOSA_ERR") ||
+    readXmlString(header, "GLOSA");
 
   return {
     tipoDTE,
@@ -270,8 +360,114 @@ function parseDteStatusResponse(
   };
 }
 
+function buildSoapEnvelope(
+  operation: string,
+  params: Record<string, string | number>
+): string {
+  const values = Object.entries(params)
+    .map(
+      ([name, value]) =>
+        `<${name} xsi:type="xsd:string">${escapeXml(value)}</${name}>`
+    )
+    .join("");
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:def="http://DefaultNamespace" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <soapenv:Body>
+    <def:${operation} soapenv:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">${values}</def:${operation}>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+}
+
+function escapeXml(value: string | number): string {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function extractSoapReturn(rawResponse: string, returnName: string): string {
+  let parsed: unknown;
+  try {
+    parsed = xmlParser.parse(rawResponse);
+  } catch {
+    return rawResponse;
+  }
+
+  const value = findValueByLocalName(parsed, returnName);
+  const text =
+    typeof value === "string"
+      ? value
+      : isRecord(value) && typeof value["#text"] === "string"
+        ? value["#text"]
+        : "";
+  return text.trim()
+    ? decodeXmlEntities(text.trim())
+    : rawResponse;
+}
+
+function decodeXmlEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) =>
+      String.fromCodePoint(Number.parseInt(hex, 16))
+    )
+    .replace(/&#(\d+);/g, (_, decimal: string) =>
+      String.fromCodePoint(Number.parseInt(decimal, 10))
+    )
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function findRecordByLocalName(
+  value: unknown,
+  localName: string
+): Record<string, unknown> | undefined {
+  const found = findValueByLocalName(value, localName);
+  return isRecord(found) ? found : undefined;
+}
+
+function findValueByLocalName(
+  value: unknown,
+  localName: string
+): unknown {
+  if (!isRecord(value)) return undefined;
+
+  for (const [key, child] of Object.entries(value)) {
+    if (key.split(":").pop() === localName) return child;
+  }
+
+  for (const child of Object.values(value)) {
+    const found = findValueByLocalName(child, localName);
+    if (found !== undefined) return found;
+  }
+
+  return undefined;
+}
+
+function readXmlString(
+  record: Record<string, unknown>,
+  localName: string
+): string {
+  const value = findValueByLocalName(record, localName);
+  return value === undefined || value === null ? "" : String(value).trim();
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function toSiiQueryDate(value: string): string {
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}-${match[2]}-${match[1]}` : value;
+}
+
 export class LegacySiiClient {
-  constructor() {}
+  constructor(_options?: Record<string, unknown>) {}
 
   async send(
     envioDteXml: string,
@@ -281,7 +477,11 @@ export class LegacySiiClient {
     dvSender?: string
   ): Promise<SendResult> {
     const [rutEmisor, dvEmisor] = context.rutEmisor.split("-");
-    const [rutS, dvS] = rutSender ? [rutSender, dvSender] : [rutEmisor, dvEmisor];
+    const [rutS, dvS] = rutSender
+      ? rutSender.includes("-")
+        ? rutSender.split("-")
+        : [rutSender, dvSender]
+      : [rutEmisor, dvEmisor];
     return sendDte(envioDteXml, {
       rutSender: rutS ?? rutEmisor,
       dvSender: dvS ?? dvEmisor,

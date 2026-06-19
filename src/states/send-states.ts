@@ -42,6 +42,14 @@ export const SEND_STATES: Record<SendStatus, SendStatusInfo> = {
     isError: true,
     requiresRemediation: true,
   },
+  RCH: {
+    code: "RCH",
+    label: "Rechazado",
+    description: "El envío fue rechazado por el SII.",
+    isTerminal: true,
+    isError: true,
+    requiresRemediation: true,
+  },
   EPR: {
     code: "EPR",
     label: "Enviado — En Proceso",
@@ -78,7 +86,7 @@ export const SEND_STATES: Record<SendStatus, SendStatusInfo> = {
 
 export function parseSendStatus(raw: string): SendStatus {
   const normalized = raw.trim().toUpperCase();
-  const known: SendStatus[] = ["RSC", "SOK", "CRT", "RCT", "EPR", "RFR", "PRD"];
+  const known: SendStatus[] = ["RSC", "SOK", "CRT", "RCT", "RCH", "EPR", "RFR", "PRD"];
   if (known.includes(normalized as SendStatus)) {
     return normalized as SendStatus;
   }

@@ -230,7 +230,7 @@ export async function sendResumenVentasDiarias(
 }
 
 export class BoletaSiiClient {
-  constructor() {}
+  constructor(_options?: Record<string, unknown>) {}
 
   async send(
     envioBoleta: string,
@@ -240,7 +240,11 @@ export class BoletaSiiClient {
     dvSender?: string
   ): Promise<SendResult> {
     const [rutEmisor, dvEmisor] = context.rutEmisor.split("-");
-    const [rutS, dvS] = rutSender ? [rutSender, dvSender] : [rutEmisor, dvEmisor];
+    const [rutS, dvS] = rutSender
+      ? rutSender.includes("-")
+        ? rutSender.split("-")
+        : [rutSender, dvSender]
+      : [rutEmisor, dvEmisor];
     return sendBoleta(envioBoleta, {
       rutSender: rutS ?? rutEmisor,
       dvSender: dvS ?? dvEmisor,

@@ -152,7 +152,7 @@ ${opt("RazonRef", ref.razonRef)}
 }
 
 export function buildDocumentId(doc: DteDocument): string {
-  return `DTE-${doc.idDoc.tipoDTE}-${doc.idDoc.folio}`;
+  return `F${doc.idDoc.folio}T${doc.idDoc.tipoDTE}`;
 }
 
 export function buildEncabezado(doc: DteDocument): string {
@@ -183,7 +183,7 @@ ${tedXml}
 export function buildDteXml(doc: DteDocument, tedXml: string): string {
   const inner = buildDteInnerXml(doc, tedXml);
   return `<?xml version="1.0" encoding="ISO-8859-1"?>
-<DTE xmlns="http://www.sii.cl/SiiDte" version="1.0">
+<DTE xmlns="http://www.sii.cl/SiiDte" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="1.0">
 ${inner}
 </DTE>`;
 }
@@ -207,11 +207,38 @@ export function validateDteDocument(doc: DteDocument, context?: IssuerContext, c
     );
   }
 
+  if (caf && doc.idDoc.tipoDTE !== caf.da.tipoDTE) {
+    throw new SiiError(
+      "VALIDATION_ERROR",
+      `El tipo DTE del documento (${doc.idDoc.tipoDTE}) no coincide con el tipo del CAF (${caf.da.tipoDTE})`
+    );
+  }
+
   if (doc.detalles.length === 0) {
     throw new SiiError("VALIDATION_ERROR", "El DTE debe tener al menos un ítem de detalle");
   }
   if (doc.totales.mntTotal === undefined || doc.totales.mntTotal === null) {
     throw new SiiError("VALIDATION_ERROR", "El monto total es requerido");
+  }
+
+  if (
+    doc.idDoc.tipoDTE === TipoDTE.FacturaNoAfectaExentaElectronica &&
+    (doc.totales.iva ?? 0) > 0
+  ) {
+    throw new SiiError(
+      "VALIDATION_ERROR",
+      "La factura exenta DTE 34 no debe informar IVA mayor a cero"
+    );
+  }
+
+  if (
+    doc.idDoc.tipoDTE === TipoDTE.GuiaDespachoElectronica &&
+    !doc.idDoc.indTraslado
+  ) {
+    throw new SiiError(
+      "VALIDATION_ERROR",
+      "La guia de despacho DTE 52 requiere IndTraslado"
+    );
   }
   const isBoleta = doc.idDoc.tipoDTE === TipoDTE.BoletaElectronica;
   const isNotaOrFactura = !isBoleta;

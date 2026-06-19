@@ -1,5 +1,5 @@
 import type { DteDocument } from "../types/dte.types.js";
-import type { CafData } from "../types/caf.types.js";
+import type { CafMaterial } from "../types/caf.types.js";
 import { TipoDTE } from "../types/dte.types.js";
 import { extractCafXmlSection } from "../caf/caf-parser.js";
 
@@ -41,7 +41,7 @@ function getPrimerItem(doc: DteDocument): string {
 
 export function buildDdXml(
   doc: DteDocument,
-  caf: CafData,
+  caf: CafMaterial,
   timestamp?: string
 ): string {
   const cafXmlSection = extractCafXmlSection(caf);
@@ -61,10 +61,10 @@ ${cafXmlSection}
 </DD>`;
 }
 
-export function buildTedXml(doc: DteDocument, caf: CafData, frma: string, timestamp?: string): string {
+export function buildTedXml(doc: DteDocument, caf: CafMaterial, frma: string, timestamp?: string): string {
   const ddXml = buildDdXml(doc, caf, timestamp);
   return `<TED version="1.0">
 ${ddXml}
-<FRMA algoritmo="SHA1withRSA">${frma}</FRMA>
+<FRMT algoritmo="SHA1withRSA">${frma}</FRMT>
 </TED>`;
 }

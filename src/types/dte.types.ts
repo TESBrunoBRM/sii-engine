@@ -1,6 +1,10 @@
 export enum TipoDTE {
   FacturaElectronica = 33,
+  FacturaNoAfectaExentaElectronica = 34,
   BoletaElectronica = 39,
+  BoletaNoAfectaExentaElectronica = 41,
+  FacturaCompraElectronica = 46,
+  GuiaDespachoElectronica = 52,
   NotaDebito = 56,
   NotaCredito = 61,
 }

@@ -8,6 +8,7 @@ export type SendStatus =
   | "SOK"
   | "CRT"
   | "RCT"
+  | "RCH"
   | "EPR"
   | "RFR"
   | "PRD"
@@ -18,6 +19,7 @@ export const SEND_STATUS_DESCRIPTION: Record<SendStatus, string> = {
   SOK: "Recibido OK — sobre aceptado",
   CRT: "En curso — procesando documentos",
   RCT: "Rechazado — error de contenido",
+  RCH: "Rechazado",
   EPR: "Enviado al SII — en proceso",
   RFR: "Rechazado — folio ya utilizado",
   PRD: "Producción — procesado definitivo",
@@ -73,6 +75,7 @@ export const DTE_ACCEPTANCE_DESCRIPTION: Record<DteAcceptanceStatus, string> = {
 export interface SendResult {
   trackId: string;
   status: SendStatus;
+  detail?: string;
   rawResponse: string;
 }
 

@@ -27,6 +27,16 @@ function buildSubTotDTE(dtes: DteFirmado[]): string {
   return xml.trim();
 }
 
+function toEmbeddedDteXml(signedXml: string): string {
+  const dteStart = signedXml.indexOf("<DTE");
+  const embedded = dteStart === -1 ? signedXml : signedXml.substring(dteStart);
+
+  return embedded.replace(
+    /^<DTE\s+xmlns="http:\/\/www\.sii\.cl\/SiiDte"(?:\s+xmlns:xsi="http:\/\/www\.w3\.org\/2001\/XMLSchema-instance")?(\s+version="1\.0")>/,
+    "<DTE$1>"
+  );
+}
+
 function buildCaratulaEnvioDte(caratula: EnvioDTECaratula, dtes: DteFirmado[]): string {
   return `<Caratula version="1.0">
 <RutEmisor>${esc(caratula.rutEmisor)}</RutEmisor>
@@ -56,12 +66,7 @@ export function buildEnvioDteXml(
   caratula: EnvioDTECaratula
 ): string {
   const dtesXml = dtes
-    .map((dte) => {
-      const signedXml = dte.signedXml;
-      const dteStart = signedXml.indexOf("<DTE");
-      if (dteStart === -1) return signedXml;
-      return signedXml.substring(dteStart);
-    })
+    .map((dte) => toEmbeddedDteXml(dte.signedXml))
     .join("\n");
 
   return `<?xml version="1.0" encoding="ISO-8859-1"?>
@@ -79,12 +84,7 @@ export function buildEnvioBoletaXml(
   caratula: EnvioDTECaratula
 ): string {
   const dtesXml = dtes
-    .map((dte) => {
-      const signedXml = dte.signedXml;
-      const dteStart = signedXml.indexOf("<DTE");
-      if (dteStart === -1) return signedXml;
-      return signedXml.substring(dteStart);
-    })
+    .map((dte) => toEmbeddedDteXml(dte.signedXml))
     .join("\n");
 
   return `<?xml version="1.0" encoding="ISO-8859-1"?>

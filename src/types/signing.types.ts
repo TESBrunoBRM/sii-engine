@@ -6,6 +6,7 @@ export interface CertificateMaterial {
   rutFirmante: string;
   nombre: string;
   expiresAt: Date;
+  fingerprintSha256?: string;
 }
 
 export interface SigningProvider {

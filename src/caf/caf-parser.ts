@@ -49,7 +49,7 @@ export function parseCaf(cafXml: string): CafMaterial {
   if (!Object.values(TipoDTE).includes(tipoDTERaw as TipoDTE)) {
     throw new SiiCafError(
       "CAF_WRONG_TYPE",
-      `TipoDTE ${tipoDTERaw} no está en el alcance soportado (33, 39, 56, 61)`
+      `TipoDTE ${tipoDTERaw} no está en el alcance soportado (33, 34, 39, 41, 46, 52, 56, 61)`
     );
   }
 

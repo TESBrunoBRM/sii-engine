@@ -44,6 +44,12 @@ export interface IssuerContext {
   certificateRef?: string;
 
   /**
+   * Fingerprint SHA-256 esperado del certificado, usado por el host para
+   * validar que el material de firma resuelto coincide con el emisor.
+   */
+  certificateFingerprint?: string;
+
+  /**
    * Metadata o secretos adicionales necesarios por el backend para resolver firmas.
    */
   secrets?: Record<string, unknown>;

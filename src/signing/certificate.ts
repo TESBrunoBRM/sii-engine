@@ -84,6 +84,7 @@ export function loadCertificateFromP12(
     rutFirmante: subjectRut,
     nombre: subjectName,
     expiresAt,
+    fingerprintSha256: getCertificateFingerprintSha256(certificatePem),
   };
 }
 
@@ -125,6 +126,7 @@ export function loadCertificateFromPem(
     rutFirmante: subjectRut,
     nombre: subjectName,
     expiresAt,
+    fingerprintSha256: getCertificateFingerprintSha256(certificatePem),
   };
 }
 
@@ -133,6 +135,34 @@ export function getCertificateBase64(certificatePem: string): string {
     .replace("-----BEGIN CERTIFICATE-----", "")
     .replace("-----END CERTIFICATE-----", "")
     .replace(/\s/g, "");
+}
+
+export function getCertificateFingerprintSha256(certificatePem: string): string {
+  const cert = forge.pki.certificateFromPem(certificatePem);
+  const certAsn1 = forge.pki.certificateToAsn1(cert);
+  const der = forge.asn1.toDer(certAsn1).getBytes();
+  const md = forge.md.sha256.create();
+  md.update(der);
+  return md.digest().toHex();
+}
+
+export function assertCertificateMatchesContext(
+  material: CertificateMaterial,
+  context: { certificateFingerprint?: string }
+): void {
+  if (!context.certificateFingerprint) return;
+
+  const actual = normalizeFingerprint(
+    material.fingerprintSha256 ?? getCertificateFingerprintSha256(material.certificatePem)
+  );
+  const expected = normalizeFingerprint(context.certificateFingerprint);
+
+  if (actual !== expected) {
+    throw new SiiCertError(
+      "CERT_INVALID",
+      "El certificado no coincide con el fingerprint esperado"
+    );
+  }
 }
 
 export function getRsaModulusAndExponent(certificatePem: string): {
@@ -148,6 +178,10 @@ export function getRsaModulusAndExponent(certificatePem: string): {
     forge.util.hexToBytes(publicKey.e.toString(16))
   );
   return { modulus, exponent };
+}
+
+function normalizeFingerprint(value: string): string {
+  return value.replace(/[^a-fA-F0-9]/g, "").toLowerCase();
 }
 
 function extractRutFromCert(cert: forge.pki.Certificate): string {
